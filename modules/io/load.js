@@ -488,18 +488,64 @@ async function parseLoadedData(data, mapVersion) {
       // add custom texture if any
       const textureHref = texture.attr("data-href");
       if (textureHref) updateTextureSelectValue(textureHref);
-    }
-
-    // data integrity checks
+    }    // data integrity checks
     {
       const {cells, vertices} = pack;
 
       const cellsMismatch = cells.i.length !== cells.state.length;
-      const featureVerticesMismatch = pack.features.some(f => f?.vertices?.some(vertex => !vertices.p[vertex]));
-
-      if (cellsMismatch || featureVerticesMismatch) {
-        const message = "[Data integrity] Striping issue detected. To fix try to edit the heightmap in ERASE mode";
+      
+      // Check for feature vertices mismatch and attempt to fix it
+      let featureVerticesMismatch = false;
+      let fixedFeaturesCount = 0;
+      
+      pack.features.forEach((feature, featureIndex) => {
+        if (!feature || !feature.vertices) return;
+        
+        // Find invalid vertices (vertices that don't exist in vertices.p)
+        const invalidVertices = feature.vertices.filter(vertex => !vertices.p[vertex]);
+        
+        if (invalidVertices.length > 0) {
+          featureVerticesMismatch = true;
+          console.warn(`[Data integrity] Feature ${featureIndex} has ${invalidVertices.length} invalid vertices:`, invalidVertices);
+          
+          // Attempt to fix by removing invalid vertices
+          const validVertices = feature.vertices.filter(vertex => vertices.p[vertex]);
+          
+          if (validVertices.length >= 3) {
+            // Keep feature with valid vertices only
+            feature.vertices = validVertices;
+            fixedFeaturesCount++;
+            console.log(`[Data integrity] Fixed feature ${featureIndex} by removing invalid vertices. Remaining vertices: ${validVertices.length}`);
+            
+            // Recalculate feature area if possible
+            if (feature.vertices.length >= 3) {
+              try {
+                const points = feature.vertices.map(vertex => vertices.p[vertex]);
+                const area = Math.abs(d3.polygonArea(points));
+                feature.area = area;
+              } catch (error) {
+                console.warn(`[Data integrity] Could not recalculate area for feature ${featureIndex}:`, error);
+              }
+            }
+          } else {
+            // Feature has too few valid vertices, mark it for removal
+            console.warn(`[Data integrity] Feature ${featureIndex} has too few valid vertices (${validVertices.length}), marking as removed`);
+            feature.removed = true;
+          }
+        }
+      });
+      
+      if (cellsMismatch) {
+        const message = "[Data integrity] Cells mismatch detected. Map data may be corrupted.";
+        console.error(message);
         throw new Error(message);
+      }
+      
+      if (featureVerticesMismatch) {
+        console.warn(`[Data integrity] Feature vertices mismatch detected and fixed for ${fixedFeaturesCount} features`);
+        if (window.tip) {
+          tip(`Map loaded successfully. Fixed ${fixedFeaturesCount} features with invalid vertices.`, false, "success", 5000);
+        }
       }
 
       const invalidStates = [...new Set(cells.state)].filter(s => !pack.states[s] || pack.states[s].removed);
@@ -766,6 +812,180 @@ async function parseLoadedData(data, mapVersion) {
         }
       },
       position: {my: "center", at: "center", of: "svg"}
+    });
+  }
+}
+
+// Android-specific file loading functions using Capacitor Filesystem directly
+async function isAndroidWebView() {
+  return window.Capacitor && window.Capacitor.getPlatform && window.Capacitor.getPlatform() === 'android';
+}
+
+async function loadFromAndroidDevice() {
+  if (!(await isAndroidWebView())) {
+    tip("This function is only available on Android devices", false, "error", 3000);
+    return;
+  }
+
+  try {
+    const { Filesystem, Capacitor } = window.Capacitor.Plugins ? 
+      { Filesystem: window.Capacitor.Plugins.Filesystem, Capacitor: window.Capacitor } : 
+      { Filesystem: null, Capacitor: window.Capacitor };
+    
+    if (!Filesystem) {
+      console.error('Capacitor Filesystem plugin not available');
+      tip('Error: Filesystem plugin not available', false, 'error', 8000);
+      return;
+    }
+    
+    // Request permissions
+    await Filesystem.requestPermissions();
+    
+    // Try to find .map and .gz files in different directories
+    const dirAttempts = [
+      { dir: 'DOCUMENTS', name: 'Documents' },
+      { dir: 'EXTERNAL', name: 'External Storage' },
+      { dir: 'EXTERNAL_STORAGE', name: 'External Storage Root' },
+      { dir: 'DATA', name: 'App Data' }
+    ];
+    
+    let allFiles = [];
+    
+    for (const attempt of dirAttempts) {
+      try {
+        const result = await Filesystem.readdir({
+          path: '',
+          directory: attempt.dir
+        });
+        
+        const mapFiles = result.files
+          .filter(file => file.name && (
+            file.name.endsWith('.map') || 
+            file.name.endsWith('.gz') ||
+            file.name.endsWith('.fmg')
+          ))
+          .map(file => ({
+            name: file.name,
+            path: file.name,
+            directory: attempt.dir,
+            directoryName: attempt.name,
+            fullPath: file.name
+          }));
+        
+        allFiles.push(...mapFiles);
+        console.log(`Found ${mapFiles.length} map files in ${attempt.name}`);
+      } catch (error) {
+        console.log(`Could not access ${attempt.name}: ${error.message}`);
+      }
+    }
+    
+    if (allFiles.length === 0) {
+      tip("No .map or .gz files found in device storage", false, "error", 5000);
+      return;
+    }
+    
+    showAndroidFileSelectionDialog(allFiles);
+    
+  } catch (error) {
+    console.error("Android file loading error:", error);
+    tip(`Error accessing device storage: ${error.message}`, false, "error", 5000);
+  }
+}
+
+// Make function globally accessible for onclick
+window.loadSelectedAndroidFile = loadSelectedAndroidFile;
+
+async function loadSelectedAndroidFile(fileIndex) {
+  try {
+    const file = window.androidMapFiles[fileIndex];
+    $("#alert").dialog("close");
+    delete window.androidMapFiles;
+    tip("Loading map file...", false, "info", 3000);
+    
+    const { Filesystem } = window.Capacitor.Plugins.Filesystem ? 
+      { Filesystem: window.Capacitor.Plugins.Filesystem } : 
+      { Filesystem: null };
+    
+    if (!Filesystem) {
+      console.error('Capacitor Filesystem plugin not available');
+      tip('Error: Filesystem plugin not available', false, 'error', 8000);
+      return;
+    }
+    
+    const result = await Filesystem.readFile({
+      path: file.path,
+      directory: file.directory,
+      encoding: 'utf8'
+    });
+    
+    console.log(`File loaded successfully: ${file.name}`);
+    const blob = new Blob([result.data], { type: 'text/plain' });
+    uploadMap(blob);
+    
+  } catch (error) {
+    console.error("Error loading selected file:", error);
+    tip(`Error loading file: ${error.message}`, false, "error", 5000);
+  }
+}
+
+function showAndroidFileSelectionDialog(files) {
+  window.androidMapFiles = files;
+  
+  let filesHtml = '<div style="max-height: 300px; overflow-y: auto;">';
+  files.forEach((file, index) => {
+    filesHtml += `
+      <div style="margin: 8px 0; padding: 8px; border: 1px solid #ccc; border-radius: 4px; cursor: pointer;" 
+           onclick="loadSelectedAndroidFile(${index})">
+        <strong>${file.name}</strong><br>
+        <small>Location: ${file.directoryName}</small>
+      </div>
+    `;
+  });
+  filesHtml += '</div>';
+  
+  alertMessage.innerHTML = `
+    <p>Select a map file to load:</p>
+    ${filesHtml}
+  `;
+  
+  $("#alert").dialog({
+    resizable: false,
+    title: "Select Map File",
+    width: "400px",
+    maxHeight: "500px",
+    buttons: {
+      Cancel: function() {
+        $(this).dialog("close");
+        delete window.androidMapFiles;
+      }
+    },
+    position: { my: "center", at: "center", of: "svg" }
+  });
+}
+
+// Initialize Android-specific UI when page loads
+document.addEventListener('DOMContentLoaded', function() {
+  initAndroidUI();
+});
+
+async function initAndroidUI() {
+  if (window.Capacitor && window.Capacitor.getPlatform && window.Capacitor.getPlatform() === 'android') {
+    // Hide traditional file input button and show Android-specific button
+    const loadFromMachineBtn = document.getElementById('loadFromMachineBtn');
+    const loadFromAndroidBtn = document.getElementById('loadFromAndroidBtn');
+    
+    if (loadFromMachineBtn && loadFromAndroidBtn) {
+      loadFromMachineBtn.style.display = 'none';
+      loadFromAndroidBtn.style.display = 'inline-block';
+    }
+    
+    // Also update tooltips and text to be more Android-friendly
+    const saveButtons = document.querySelectorAll('[data-tip*="Downloads"]');
+    saveButtons.forEach(btn => {
+      const currentTip = btn.getAttribute('data-tip');
+      if (currentTip) {
+        btn.setAttribute('data-tip', currentTip.replace('Downloads', 'device storage'));
+      }
     });
   }
 }

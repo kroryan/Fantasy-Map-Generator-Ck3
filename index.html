@@ -144,10 +144,10 @@
       rel="preload"
       href="libs/jquery-ui.css?v=1.106.5"
       as="style"
-      onload="this.onload=null; this.rel='stylesheet'"    />    <!-- Mobile Compatibility Script v2.0 -->
-    <script src="mobile-compatibility-v2.js"></script>
+      onload="this.onload=null; this.rel='stylesheet'"    />    <!-- Mobile Compatibility Script v2.0 -->    <script src="mobile-compatibility-v2.js"></script>
     <script src="azgaar-touch-enhancements.js"></script>
     <script src="azgaar-native-dialogs.js"></script>
+    <script src="android-permissions.js"></script>
   </head>
   <body>
     <svg
@@ -4968,10 +4968,20 @@
         <div style="display: flex; flex-direction: column; gap: 0.3em; width: 100%">
           <textarea id="aiGeneratorResult" placeholder="Generated text will appear here" cols="30" rows="10"></textarea>
           <textarea id="aiGeneratorPrompt" placeholder="Type a prompt here" cols="30" rows="5"></textarea>
-          <div style="display: flex; align-items: center; gap: 1em">
-            <label for="aiGeneratorModel"
+          <div style="display: flex; align-items: center; gap: 1em">            <label for="aiGeneratorModel"
               >Model:
-              <select id="aiGeneratorModel"></select>
+              <select id="aiGeneratorModel" onchange="handleAiModelChange(this.value)">
+                <option value="gpt-4o-mini" selected>gpt-4o-mini</option>
+                <option value="chatgpt-4o-latest">chatgpt-4o-latest</option>
+                <option value="gpt-4o">gpt-4o</option>
+                <option value="gpt-4-turbo">gpt-4-turbo</option>
+                <option value="o1-preview">o1-preview</option>
+                <option value="o1-mini">o1-mini</option>
+                <option value="claude-3-5-haiku-latest">claude-3-5-haiku-latest</option>
+                <option value="claude-3-5-sonnet-latest">claude-3-5-sonnet-latest</option>
+                <option value="claude-3-opus-latest">claude-3-opus-latest</option>
+                <option value="Ollama (enter model in key field)">Ollama (enter model in key field)</option>
+              </select>
             </label>
             <label
               for="aiGeneratorTemperature"
@@ -4986,9 +4996,8 @@
                 id="aiGeneratorKeyHelp"
                 class="icon-help-circled"
                 data-tip="Open provider's website to get the API key there. Note: the Map Generator doesn't store the key or any generated data"
-              />
-              <div id="ollamaHint" style="display: none; font-size: 0.85em; color: #999; margin-top: 0.5em;">
-                Using Ollama requires it to be running locally on your machine at http://192.168.178.46:11434
+              />              <div id="ollamaHint" style="display: none; font-size: 0.85em; color: #999; margin-top: 0.5em;">
+                Using Ollama requires it to be running locally on your machine at localhost:11434. The app will auto-detect the correct URL.
               </div>
               />
             </label>
@@ -6093,16 +6102,13 @@
           Maps are saved in <i>.map</i> format, that can be loaded back via the <i>Load</i> in menu. There is no way to
           restore the progress if file is lost. Please keep old save files on your machine or cloud storage as backups.
         </p>
-      </div>
-
-      <div id="loadMapData" style="display: none" class="dialog">
+      </div>      <div id="loadMapData" style="display: none" class="dialog">
         <div>
           <strong>Load map from</strong>
-          <button onclick="mapToLoad.click()" data-tip="Load map file (.map or .gz) from your local disk">
+          <button id="loadFromMachineBtn" onclick="mapToLoad.click()" data-tip="Load map file (.map or .gz) from your local disk">
             machine
-          </button>
-           <button onclick="mapToLoadCompatibility.click()" data-tip="Load map file (.map or .gz) from your local disk">
-            machine (compatibility)
+          </button>          <button id="loadFromAndroidBtn" onclick="loadFromAndroidDevice()" data-tip="Load map file from Android device storage" style="display: none;">
+            device storage
           </button>
           <button
             onclick="loadURL()"
@@ -8147,8 +8153,8 @@
     <script defer src="modules/ui/rivers-creator.js?v=1.106.0"></script>
     <script defer src="modules/ui/relief-editor.js?v=1.99.00"></script>
     <script defer src="modules/ui/burg-editor.js?v=1.106.6"></script>
-    <script defer src="modules/ui/units-editor.js?v=1.104.0"></script>
-    <script defer src="modules/ui/notes-editor.js?v=1.107.3"></script>
+    <script defer src="modules/ui/units-editor.js?v=1.104.0"></script>    <script defer src="modules/ui/notes-editor.js?v=1.107.3"></script>
+    <script defer src="ollama-android-compatibility.js?v=1.0.0"></script>
     <script defer src="modules/ui/ai-generator.js?v=1.105.22"></script>
     <script defer src="modules/ui/diplomacy-editor.js?v=1.99.00"></script>
     <script defer src="modules/ui/zones-editor.js?v=1.105.20"></script>
@@ -8168,7 +8174,7 @@
     <script defer src="modules/ui/hotkeys.js?v=1.104.0"></script>
     <script defer src="modules/coa-renderer.js?v=1.99.00"></script>
     <script defer src="libs/rgbquant.min.js"></script>
-    <script defer src="libs/jquery.ui.touch-punch.min.js"></script>
+    <script defer src="libs/jquery.ui.touch-punch.min.js"></script>      <script src="modules/io/android-storage.js?v=1.0.0"></script>
     <script defer src="modules/io/save.js?v=1.107.4"></script>
     <script defer src="modules/io/load.js?v=1.108.2"></script>
     <script defer src="modules/io/cloud.js?v=1.106.0"></script>

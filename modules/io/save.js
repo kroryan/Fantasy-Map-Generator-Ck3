@@ -168,17 +168,153 @@ async function saveToStorage(mapData, showTip = false) {
 }
 
 // download map file
-function saveToMachine(mapData, filename) {
-  const blob = new Blob([mapData], {type: "text/plain"});
-  const URL = window.URL.createObjectURL(blob);
+function isAndroidWebView() {
+  return window.Capacitor && window.Capacitor.getPlatform && window.Capacitor.getPlatform() === 'android';
+}
 
-  const link = document.createElement("a");
-  link.download = filename;
-  link.href = URL;
-  link.click();
+async function saveToMachine(mapData, filename) {
+  if (isAndroidWebView()) {
+    try {
+      const { Filesystem, Capacitor } = window.Capacitor.Plugins ? 
+        { Filesystem: window.Capacitor.Plugins.Filesystem, Capacitor: window.Capacitor } : 
+        { Filesystem: null, Capacitor: window.Capacitor };
+      
+      if (!Filesystem) {
+        console.error('Capacitor Filesystem plugin not available');
+        tip('Error: Filesystem plugin not available', false, 'error', 8000);
+        return;
+      }
+      
+      // Debug: log platform
+      const platform = Capacitor.getPlatform();
+      console.log('Platform detected:', platform);
+      
+      // Request permissions explicitly
+      const permissions = await Filesystem.requestPermissions();
+      console.log('Filesystem permissions:', permissions);
+      
+      if (permissions.publicStorage !== 'granted') {
+        // Show detailed instructions for Samsung devices
+        tip('Storage permission required. Go to Android Settings > Apps > Fantasy Map Generator > Permissions > Files and media > Allow access to manage all files', false, 'warn', 12000);
+        
+        // Try to use the Document Picker approach as fallback
+        try {
+          await saveWithDocumentPicker(mapData, filename);
+          return;
+        } catch (docError) {
+          console.error('Document picker fallback failed:', docError);
+          tip('Cannot save without storage permissions. Please grant file access in Android settings.', false, 'error', 8000);
+          return;
+        }
+      }
+      
+      // Try multiple directories for better compatibility
+      const dirAttempts = [
+        { dir: 'DOCUMENTS', name: 'Documents', path: filename },
+        { dir: 'EXTERNAL', name: 'External Storage', path: `Download/${filename}` },
+        { dir: 'EXTERNAL_STORAGE', name: 'External Storage Root', path: filename },
+        { dir: 'DATA', name: 'App Data', path: filename }
+      ];
+      
+      let saved = false;
+      let lastError = null;
+      
+      for (const attempt of dirAttempts) {
+        try {
+          await Filesystem.writeFile({
+            path: attempt.path,
+            data: mapData,
+            directory: attempt.dir,
+            encoding: 'utf8'
+          });
+          
+          console.log(`File saved successfully to ${attempt.name}: ${attempt.path}`);
+          tip(`Map saved to device ${attempt.name} folder as "${filename}"`, true, 'success', 8000);
+          saved = true;
+          break;
+        } catch (error) {
+          console.warn(`Failed to save to ${attempt.name}:`, error.message);
+          lastError = error;
+        }
+      }
+      
+      if (!saved) {
+        console.error('All save attempts failed. Last error:', lastError);
+        
+        // Try Document Picker as final fallback
+        try {
+          await saveWithDocumentPicker(mapData, filename);
+        } catch (docError) {
+          console.error('Document picker fallback also failed:', docError);
+          tip(`Error saving file: ${lastError?.message || 'Storage access denied'}. Please try granting storage permissions in Android settings.`, false, 'error', 12000);
+        }
+      }
+      
+    } catch (error) {
+      console.error('Android save error:', error);
+      
+      // Try Document Picker as fallback for permission errors
+      if (error.message && error.message.includes('permission')) {
+        try {
+          await saveWithDocumentPicker(mapData, filename);
+        } catch (docError) {
+          console.error('Document picker fallback failed:', docError);
+          tip(`Permission error: ${error.message}. Please grant storage access in Android settings.`, false, 'error', 8000);
+        }
+      } else {
+        tip(`Error saving file: ${error.message}`, false, 'error', 8000);
+      }
+    }
+  } else {
+    // Regular browser download fallback
+    const blob = new Blob([mapData], { type: 'text/plain' });
+    const url = window.URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.download = filename;
+    link.href = url;
+    link.click();
+    tip(`Map downloaded to browser as "${filename}"`, true, 'success', 8000);
+    window.URL.revokeObjectURL(url);
+  }
+}
 
-  tip('Map is saved to the "Downloads" folder (CTRL + J to open)', true, "success", 8000);
-  window.URL.revokeObjectURL(URL);
+// Alternative save method using Android's document picker (for when permissions are denied)
+async function saveWithDocumentPicker(mapData, filename) {
+  try {
+    // Create a temporary blob that can be shared
+    const blob = new Blob([mapData], { type: 'text/plain' });
+    const url = window.URL.createObjectURL(blob);
+    
+    // Try to use Android's built-in share functionality
+    if (navigator.share) {
+      // Create a File object from the blob
+      const file = new File([blob], filename, { type: 'text/plain' });
+      
+      await navigator.share({
+        files: [file],
+        title: 'Save Fantasy Map',
+        text: `Save your fantasy map: ${filename}`
+      });
+      
+      tip(`Map shared successfully. Choose "Save to Files" or similar option to save to device.`, true, 'success', 8000);
+      return;
+    }
+    
+    // Fallback: trigger download
+    const link = document.createElement('a');
+    link.download = filename;
+    link.href = url;
+    link.click();
+    
+    tip(`Map file prepared for download. Check your Downloads folder for "${filename}"`, true, 'info', 8000);
+    
+    // Clean up
+    setTimeout(() => window.URL.revokeObjectURL(url), 5000);
+    
+  } catch (error) {
+    console.error('Document picker save failed:', error);
+    throw error;
+  }
 }
 
 async function saveToDropbox(mapData, filename) {
